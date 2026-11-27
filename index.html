@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>محل سالم سعد للمحركات الأوروبية</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+    }
+  </style>
+</head>
+<body class="bg-gray-100 text-gray-800 font-sans">
+  <div id="root"></div>
+
+  <script type="module">
+    import React, { useState, useEffect } from 'https://esm.sh/react@18.2.0';
+    import { createRoot } from 'https://esm.sh/react-dom@18.2.0/client';
+    import htm from 'https://esm.sh/htm@3.1.1';
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+    import { getDatabase, ref, onValue, push, set, update } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
+
+    const html = htm.bind(React.createElement);
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBBLyvZZNohebPd0s2Cg05ZVvkaTkz28cE",
+      authDomain: "salem-saad-engines.firebaseapp.com",
+      databaseURL: "https://salem-saad-engines-default-rtdb.firebaseio.com",
+      projectId: "salem-saad-engines",
+      storageBucket: "salem-saad-engines.firebasestorage.app",
+      messagingSenderId: "145788338545",
+      appId: "1:145788338545:web:e7f67fcb31e3ff9710b6d0",
+      measurementId: "G-V8X0SNBF9M"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const getTodayKey = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    const paymentLabels = {
+      cash: 'كاش',
+      debt: 'دين',
+      card: 'بطاقة مصرفية',
+      transfer: 'تحويل مصرفي'
+    };
+
+    function App() {
+      const [tab, setTab] = useState('dashboard');
+      const [today, setToday] = useState(getTodayKey());
+      const [products, setProducts] = useState([]);
+      const [sales, setSales] = useState([]);
+      const [expenses, setExpenses] = useState([]);
+      const [users, setUsers] = useState([]);
+      const [activeUser, setActiveUser] = useState({ name: 'سالم سعد (المدير)', role: 'admin' });
+
+      const [pos, setPos] = useState({
+        productId: '',
+        productName: '',
+        price: '',
+        warranty: 'ضمان تشغيل 15 يوم',
+        customerName: '',
+        customerPhone: '',
+        paymentMethod: 'cash',
+        referenceNote: ''
+      });
+      const [previewInvoice, setPreviewInvoice] = useState(null);
+      const [editingInvoice, setEditingInvoice] = useState(null);
+
+      const [newProd, setNewProd] = useState({ name: '', quantity: '', price: '' });
+      const [newExp, setNewExp] = useState({ title: '', amount: '' });
+      const [newUser, setNewUser] = useState({ name: '', role: 'staff', pin: '' });
+
+      useEffect(() => {
+        const interval = setInterval(() => {
+          const current = getTodayKey();
+          if (current !== today) setToday(current);
+        }, 30000);
+        return () => clearInterval(interval);
+      }, [today]);
+
+      useEffect(() => {
+        const snapToArr = (snap) => {
+          const val = snap.val();
+          if (!val) return [];
+          return Object.entries(val).map(([id, data]) => ({ id, ...data })).reverse();
+        };
+
+        const u1 = onValue(ref(db, 'products'), (s) => setProducts(snapToArr(s)));
+        const u2 = onValue(ref(db, 'sales'), (s) => setSales(snapToArr(s)));
+        const u3 = onValue(ref(db, 'expenses'), (s) => setExpenses(snapToArr(s)));
+        const u4 = onValue(ref(db, 'users'), (s) => {
+          const arr = snapToArr(s);
+          setUsers(arr.length ? arr : [{ id: 'default-admin', name: 'سالم سعد (المدير)', role: 'admin', pin: '1234' }]);
+        });
+
+        return () => { u1(); u2(); u3(); u4(); };
+      }, []);
+
+      const todaySales = sales.filter(s => s.date === today);
+      const activeTodaySales = todaySales.filter(s => s.status !== 'returned');
+      const todayExpenses = expenses.filter(e => e.date === today);
+
+      const sumByPay = (list, method) =>
+        list.filter(i => i.paymentMethod === method).reduce((acc, i) => acc + Number(i.price || 0), 0);
+
+      const cashToday = sumByPay(activeTodaySales, 'cash');
+      const cardToday = sumByPay(activeTodaySales, 'card');
+      const transferToday = sumByPay(activeTodaySales, 'transfer');
+      const debtToday = sumByPay(activeTodaySales, 'debt');
+      const expensesTodayTotal = todayExpenses.reduce((acc, e) => acc + Number(e.amount || 0), 0);
+      const totalStockCount = products.reduce((acc, p) => acc + Number(p.quantity || 0), 0);
+
+      const cardSalesAll = sales.filter(s => s.paymentMethod === 'card' && s.status !== 'returned');
+      const transferSalesAll = sales.filter(s => s.paymentMethod === 'transfer' && s.status !== 'returned');
+      const debtSalesAll = sales.filter(s => s.paymentMethod === 'debt' && s.status !== 'returned');
+
+      const shareAsImage = async (elementId, fileName, text = '') => {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        const canvas = await html2canvas(el, { scale: 2, backgroundColor: '#ffffff' });
+        canvas.toBlob(async (blob) => {
+          const file = new File([blob], `${fileName}.png`, { type: 'image/png' });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({
+              files: [file],
+              title: 'محل سالم سعد للمحركات الأوروبية',
+              text: text || fileName
+            });
+          } else {
+            const a = document.createElement('a');
+            a.href = canvas.toDataURL('image/png');
+            a.download = `${fileName}.png`;
+            a.click();
+            alert('تم حفظ الصورة على جهازك لإرسالها عبر واتساب.');
+          }
+        });
+      };
+
+      const handlePickProduct = (prodId) => {
+        const p = products.find(item => item.id === prodId);
+        if (p) {
+          setPos({ ...pos, productId: p.id, productName: p.name, price: p.price });
+        } else {
+          setPos({ ...pos, productId: '' });
+        }
+      };
+
+      const handleCreateSale = async (e) => {
+        e.preventDefault();
+        if (!pos.productName.trim() || !pos.price) return alert('يرجى إدخال اسم المنتج والسعر');
+
+        const invoiceObj = {
+          invoiceNo: Math.floor(100000 + Math.random() * 900000),
+          productId: pos.productId || '',
+          productName: pos.productName.trim(),
+          price: Number(pos.price),
+          warranty: pos.warranty.trim() || 'بدون ضمان',
+          customerName: pos.customerName.trim() || 'زبون نقدي',
+          customerPhone: pos.customerPhone.trim(),
+          paymentMethod: pos.paymentMethod,
+          referenceNote: pos.referenceNote.trim(),
+          status: 'completed',
+          date: today,
+          createdAt: new Date().toLocaleTimeString('ar-LY', { hour: '2-digit', minute: '2-digit' }),
+          createdBy: activeUser.name
+        };
+
+        const created = await push(ref(db, 'sales'), invoiceObj);
+
+        if (pos.productId) {
+          const prod = products.find(p => p.id === pos.productId);
+          if (prod && Number(prod.quantity) > 0) {
+            await update(ref(db, `products/${prod.id}`), { quantity: Number(prod.quantity) - 1 });
+          }
+        }
+
+        const fullInv = { id: created.key, ...invoiceObj };
+        setPreviewInvoice(fullInv);
+        setPos({
+          productId: '',
+          productName: '',
+          price: '',
+          warranty: 'ضمان تشغيل 15 يوم',
+          customerName: '',
+          customerPhone: '',
+          paymentMethod: 'cash',
+          referenceNote: ''
+        });
+      };
+
+      const handleMarkReturned = async (sale) => {
+        if (sale.status === 'returned') return;
+        if (!confirm(`تأكيد تحويل (${sale.productName}) إلى "راجع" وإعادة القطعة للمخزون؟`)) return;
+        await update(ref(db, `sales/${sale.id}`), { status: 'returned' });
+        if (sale.productId) {
+          const prod = products.find(p => p.id === sale.productId);
+          if (prod) {
+            await update(ref(db, `products/${prod.id}`), { quantity: Number(prod.quantity || 0) + 1 });
+          }
+        }
+      };
+
+      const handleSaveInvoiceEdit = async (e) => {
+        e.preventDefault();
+        if (!editingInvoice) return;
+        const { id, ...data } = editingInvoice;
+        await update(ref(db, `sales/${id}`), {
+          ...data,
+          price: Number(data.price)
+        });
+        setPreviewInvoice(editingInvoice);
+        setEditingInvoice(null);
+      };
+
+      const handleAddProduct = async (e) => {
+        e.preventDefault();
+        if (!newProd.name.trim()) return;
+        await push(ref(db, 'products'), {
+          name: newProd.name.trim(),
+          quantity: Number(newProd.quantity || 0),
+          price: Number(newProd.price || 0)
+        });
+        setNewProd({ name: '', quantity: '', price: '' });
+      };
+
+      const handleAddExpense = async (e) => {
+        e.preventDefault();
+        if (!newExp.title.trim() || !newExp.amount) return;
+        await push(ref(db, 'expenses'), {
+          title: newExp.title.trim(),
+          amount: Number(newExp.amount),
+          date: today,
+          time: new Date().toLocaleTimeString('ar-LY', { hour: '2-digit', minute: '2-digit' })
+        });
+        setNewExp({ title: '', amount: '' });
+      };
+
+      const handleAddUser = async (e) => {
+        e.preventDefault();
+        if (!newUser.name.trim() || !newUser.pin.trim()) return;
+        await push(ref(db, 'users'), {
+          name: newUser.name.trim(),
+          role: newUser.role,
+          pin: newUser.pin.trim()
+        });
+        setNewUser({ name: '', role: 'staff', pin: '' });
+      };
+
+      const handleBackupDownload = () => {
+        const payload = {
+          exportedAt: new Date().toISOString(),
+          products,
+          sales,
+          expenses,
+          users
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `نسخة_احتياطية_سالم_سعد_${today}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      const handleResetApp = async () => {
+        if (activeUser.role !== 'admin') return alert('هذه الصلاحية للمدير فقط');
+        const pin = prompt('تحذير: سيتم مسح جميع السجلات والمنتجات والديون! أدخل رمز المدير للتأكيد:');
+        const admin = users.find(u => u.role === 'admin') || { pin: '1234' };
+        if (pin !== admin.pin) return alert('رمز المدير غير صحيح');
+        await set(ref(db, 'sales'), null);
+        await set(ref(db, 'products'), null);
+        await set(ref(db, 'expenses'), null);
+        setPreviewInvoice(null);
+        alert('تم إعادة ضبط التطبيق بالكامل.');
+      };
+
+      const navItems = [
+        { id: 'dashboard', label: 'لوحة التحكم' },
+        { id: 'pos', label: 'البيع السريع' },
+        { id: 'dailySales', label: 'البيع اليومي' },
+        { id: 'invoices', label: 'الفواتير والتعديل' },
+        { id: 'card', label: 'الدفع بالبطاقة المصرفية' },
+        { id: 'transfer', label: 'الدفع بالتحويل المصرفي' },
+        { id: 'inventory', label: 'المنتجات والمخزون' },
+        { id: 'debts', label: 'العملاء والديون' },
+        { id: 'expenses', label: 'المصروفات اليومية' },
+        { id: 'users', label: 'المستخدمون' },
+        { id: 'settings', label: 'النسخ والضبط' }
+      ];
+
+      return html`
+        <div className="min-h-screen flex flex-col md:flex-row">
+          <aside className="no-print bg-slate-900 text-white w-full md:w-64 p-4 flex-shrink-0">
+            <div className="border-b border-slate-700 pb-3 mb-3">
+              <h1 className="text-lg font-bold text-amber-400">محل سالم سعد</h1>
+              <p className="text-xs text-slate-300">للمحركات الأوروبية</p>
+              <p className="text-xs text-emerald-400 mt-1">المستخدم: ${activeUser.name}</p>
+            </div>
+            <div className="flex md:flex-col gap-1.5 overflow-x-auto pb-2 md:pb-0">
+              ${navItems.map(item => html`
+                <button
+                  key=${item.id}
+                  onClick=${() => setTab(item.id)}
+                  className=${`px-3 py-2 rounded-lg text-sm whitespace-nowrap text-right transition ${
+                    tab === item.id ? 'bg-amber-500 text-slate-950 font-bold' : 'hover:bg-slate-800 text-slate-200'
+                  }`}
+                >
+                  ${item.label}
+                </button>
+              `)}
+            </div>
+          </aside>
+
+          <main className="flex-1 p-4 md:p-6">
+            ${tab === 'dashboard' && html`
+              <div className="space-y-6">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h2 className="text-2xl font-bold">لوحة التحكم العامة</h2>
+                    <p className="text-xs text-gray-500">تاريخ اليوم: ${today} (يتم التصفير التلقائي الساعة 12:00 ليلاً)</p>
+                  </div>
+                  <span className="bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1.5 rounded-full">
+                    مزامنة مباشرة (هاتف + لابتوب)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                  <div className="bg-emerald-600 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">مبيعات الكاش اليوم</div>
+                    <div className="text-2xl font-bold mt-1">${cashToday}</div>
+                  </div>
+                  <div className="bg-blue-600 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">الدفع بالبطاقة المصرفية اليوم</div>
+                    <div className="text-2xl font-bold mt-1">${cardToday}</div>
+                  </div>
+                  <div className="bg-indigo-600 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">التحويل المصرفي اليوم</div>
+                    <div className="text-2xl font-bold mt-1">${transferToday}</div>
+                  </div>
+                  <div className="bg-amber-600 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">مبيعات الدين اليوم</div>
+                    <div className="text-2xl font-bold mt-1">${debtToday}</div>
+                  </div>
+                  <div className="bg-red-600 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">المصروفات اليومية</div>
+                    <div className="text-2xl font-bold mt-1">${expensesTodayTotal}</div>
+                  </div>
+                  <div className="bg-slate-800 text-white p-4 rounded-xl shadow">
+                    <div className="text-xs opacity-90">إجمالي القطع بالمخزون</div>
+                    <div className="text-2xl font-bold mt-1">${totalStockCount}</div>
+                  </div>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'pos' && html`
+              <div className="grid md:grid-cols-2 gap-6">
+                <form onSubmit=${handleCreateSale} className="no-print bg-white p-5 rounded-xl shadow space-y-4">
+                  <h2 className="text-xl font-bold border-b pb-2">البيع السريع وإصدار الفاتورة</h2>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-1">اختيار من المنتجات (اختياري)</label>
+                    <select
+                      className="w-full border rounded-lg p-2.5 bg-gray-50"
+                      value=${pos.productId}
+                      onChange=${e => handlePickProduct(e.target.value)}
+                    >
+                      <option value="">-- اختر من المخزون أو اكتب الاسم يدوياً --</option>
+                      ${products.map(p => html`
+                        <option key=${p.id} value=${p.id}>${p.name} (متوفر: ${p.quantity}) - السعر: ${p.price}</option>
+                      `)}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-1">اسم المنتج / المحرك (قابل للتعديل لحظة البيع)</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="مثال: محرك أوروبي 2.0"
+                      className="w-full border rounded-lg p-2.5 bg-amber-50"
+                      value=${pos.productName}
+                      onChange=${e => setPos({ ...pos, productName: e.target.value })}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-medium mb-1">السعر (قابل للتعديل)</label>
+                      <input
+                        type="number"
+                        required
+                        className="w-full border rounded-lg p-2.5 bg-amber-50 font-bold"
+                        value=${pos.price}
+                        onChange=${e => setPos({ ...pos, price: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-1">مدة الضمانة</label>
+                      <input
+                        type="text"
+                        className="w-full border rounded-lg p-2.5"
+                        value=${pos.warranty}
+                        onChange=${e => setPos({ ...pos, warranty: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-sm font-medium mb-1">اسم الزبون</label>
+                      <input
+                        type="text"
+                        className="w-full border rounded-lg p-2.5"
+                        placeholder="اسم الزبون"
+                        value=${pos.customerName}
+                        onChange=${e => setPos({ ...pos, customerName: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium mb-1">رقم الهاتف</label>
+                      <input
+                        type="tel"
+                        className="w-full border rounded-lg p-2.5"
+                        placeholder="رقم هاتف الزبون"
+                        value=${pos.customerPhone}
+                        onChange=${e => setPos({ ...pos, customerPhone: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium mb-1">طريقة الدفع</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      ${Object.entries(paymentLabels).map(([key, label]) => html`
+                        <button
+                          key=${key}
+                          type="button"
+                          onClick=${() => setPos({ ...pos, paymentMethod: key })}
+                          className=${`py-2 px-2 rounded-lg text-xs font-bold border ${
+                            pos.paymentMethod === key ? 'bg-slate-900 text-white' : 'bg-gray-50'
+                          }`}
+                        >
+                          ${label}
+                        </button>
+                      `)}
+                    </div>
+                  </div>
+
+                  ${(pos.paymentMethod === 'card' || pos.paymentMethod === 'transfer') && html`
+                    <div>
+                      <label className="block text-sm font-medium mb-1">ملاحظة / رقم مرجع العملية</label>
+                      <input
+                        type="text"
+                        className="w-full border rounded-lg p-2"
+                        placeholder="اسم المصرف أو رقم الإيصال"
+                        value=${pos.referenceNote}
+                        onChange=${e => setPos({ ...pos, referenceNote: e.target.value })}
+                      />
+                    </div>
+                  `}
+
+                  <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-lg">
+                    إتمام البيع وإنشاء الفاتورة
+                  </button>
+                </form>
+
+                <div className="space-y-3">
+                  ${previewInvoice ? html`
+                    <div id="pos-invoice-card" className="bg-white p-6 rounded-xl shadow border">
+                      <div className="text-center border-b pb-3 mb-3">
+                        <h3 className="text-xl font-bold">محل سالم سعد للمحركات الأوروبية</h3>
+                        <p className="text-xs text-gray-500">فاتورة رقم #${previewInvoice.invoiceNo} | التاريخ: ${previewInvoice.date}</p>
+                      </div>
+                      <div className="space-y-2 text-sm">
+                        <div><strong>الزبون:</strong> ${previewInvoice.customerName}</div>
+                        <div><strong>رقم الهاتف:</strong> ${previewInvoice.customerPhone || '-'}</div>
+                        <div><strong>المنتج:</strong> ${previewInvoice.productName}</div>
+                        <div><strong>مدة الضمانة:</strong> ${previewInvoice.warranty}</div>
+                        <div><strong>طريقة الدفع:</strong> ${paymentLabels[previewInvoice.paymentMethod]}</div>
+                        <div className="border-t pt-2 mt-2 flex justify-between text-lg font-bold">
+                          <span>السعر:</span>
+                          <span>${previewInvoice.price}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="no-print flex gap-2">
+                      <button onClick=${() => window.print()} className="flex-1 bg-slate-800 text-white py-2.5 rounded-lg font-bold text-sm">
+                        طباعة الفاتورة
+                      </button>
+                      <button
+                        onClick=${() => shareAsImage('pos-invoice-card', `فاتورة_${previewInvoice.invoiceNo}`, `فاتورة من محل سالم سعد للمحركات الأوروبية - ${previewInvoice.productName}`)}
+                        className="flex-1 bg-green-600 text-white py-2.5 rounded-lg font-bold text-sm"
+                      >
+                        مشاركة واتساب كصورة
+                      </button>
+                    </div>
+                  ` : html`
+                    <div className="bg-white p-6 rounded-xl shadow text-center text-gray-400 text-sm">
+                      ستظهر الفاتورة هنا فور إتمام عملية البيع للطباعة أو المشاركة كصورة على واتساب.
+                    </div>
+                  `}
+                </div>
+              </div>
+            `}
+
+            ${tab === 'dailySales' && html`
+              <div className="space-y-4">
+                <div className="no-print flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h2 className="text-xl font-bold">قائمة البيع اليومي (${today})</h2>
+                    <p className="text-xs text-gray-500">يتم تحديثها تلقائياً كل يوم بعد الساعة 12:00 ليلاً</p>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick=${() => window.print()} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold">
+                      طباعة السجل
+                    </button>
+                    <button
+                      onClick=${() => shareAsImage('daily-sales-sheet', `سجل_البيع_اليومي_${today}`, `السجل اليومي لمحل سالم سعد للمحركات الأوروبية (${today})`)}
+                      className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold"
+                    >
+                      مشاركة السجل كصورة واتساب
+                    </button>
+                  </div>
+                </div>
+
+                <div id="daily-sales-sheet" className="bg-white p-4 rounded-xl shadow overflow-x-auto">
+                  <div className="text-center border-b pb-2 mb-3">
+                    <h3 className="font-bold text-lg">محل سالم سعد للمحركات الأوروبية - سجل البيع اليومي</h3>
+                    <p className="text-xs text-gray-500">التاريخ: ${today}</p>
+                  </div>
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-gray-100">
+                      <tr>
+                        <th className="p-2">المنتج</th>
+                        <th className="p-2">الزبون</th>
+                        <th className="p-2">السعر</th>
+                        <th className="p-2">الدفع</th>
+                        <th className="p-2">الحالة</th>
+                        <th className="p-2 no-print">إجراء</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${todaySales.length ? todaySales.map(s => html`
+                        <tr key=${s.id} className=${`border-b ${s.status === 'returned' ? 'bg-red-50 text-red-700' : ''}`}>
+                          <td className="p-2 font-medium">${s.productName}</td>
+                          <td className="p-2">${s.customerName}</td>
+                          <td className="p-2 font-bold">${s.price}</td>
+                          <td className="p-2">${paymentLabels[s.paymentMethod] || s.paymentMethod}</td>
+                          <td className="p-2">
+                            ${s.status === 'returned'
+                              ? html`<span className="bg-red-600 text-white text-xs px-2 py-0.5 rounded">راجع</span>`
+                              : html`<span className="bg-emerald-100 text-emerald-800 text-xs px-2 py-0.5 rounded">مباع</span>`
+                            }
+                          </td>
+                          <td className="p-2 no-print flex gap-1">
+                            ${s.status !== 'returned' && html`
+                              <button
+                                onClick=${() => handleMarkReturned(s)}
+                                className="bg-red-100 hover:bg-red-200 text-red-700 text-xs px-2.5 py-1 rounded font-bold"
+                              >
+                                راجع
+                              </button>
+                            `}
+                            <button
+                              onClick=${() => { setEditingInvoice(s); setTab('invoices'); }}
+                              className="bg-amber-100 hover:bg-amber-200 text-amber-800 text-xs px-2.5 py-1 rounded font-bold"
+                            >
+                              تعديل
+                            </button>
+                          </td>
+                        </tr>
+                      `) : html`
+                        <tr><td colSpan="6" className="p-4 text-center text-gray-400">لا توجد مبيعات مسجلة اليوم بعد.</td></tr>
+                      `}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'invoices' && html`
+              <div className="space-y-4">
+                <h2 className="text-xl font-bold">قائمة الفواتير والتعديل بعد البيع</h2>
+
+                ${editingInvoice && html`
+                  <form onSubmit=${handleSaveInvoiceEdit} className="bg-white p-5 rounded-xl shadow border-2 border-amber-400 space-y-3">
+                    <h3 className="font-bold text-lg">تعديل الفاتورة رقم #${editingInvoice.invoiceNo}</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-xs mb-1">اسم المنتج</label>
+                        <input
+                          type="text"
+                          required
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.productName}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, productName: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1">السعر</label>
+                        <input
+                          type="number"
+                          required
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.price}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, price: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1">مدة الضمانة</label>
+                        <input
+                          type="text"
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.warranty}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, warranty: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1">اسم الزبون</label>
+                        <input
+                          type="text"
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.customerName}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, customerName: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1">رقم الهاتف</label>
+                        <input
+                          type="tel"
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.customerPhone || ''}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, customerPhone: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs mb-1">طريقة الدفع</label>
+                        <select
+                          className="w-full border rounded p-2 text-sm"
+                          value=${editingInvoice.paymentMethod}
+                          onChange=${e => setEditingInvoice({ ...editingInvoice, paymentMethod: e.target.value })}
+                        >
+                          ${Object.entries(paymentLabels).map(([k, v]) => html`<option key=${k} value=${k}>${v}</option>`)}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex gap-2 pt-2">
+                      <button type="submit" className="bg-emerald-600 text-white px-4 py-2 rounded text-sm font-bold">حفظ التعديلات</button>
+                      <button type="button" onClick=${() => setEditingInvoice(null)} className="bg-gray-200 px-4 py-2 rounded text-sm">إلغاء</button>
+                    </div>
+                  </form>
+                `}
+
+                <div className="space-y-3">
+                  ${sales.map(inv => html`
+                    <div key=${inv.id} id=${`inv-${inv.id}`} className="bg-white p-4 rounded-xl shadow flex flex-col md:flex-row justify-between gap-4">
+                      <div className="space-y-1 text-sm">
+                        <div className="font-bold text-base">
+                          فاتورة #${inv.invoiceNo} — ${inv.productName}
+                          ${inv.status === 'returned' && html`<span className="mr-2 bg-red-600 text-white text-xs px-2 py-0.5 rounded">راجع</span>`}
+                        </div>
+                        <div>الزبون: <strong>${inv.customerName}</strong> | الهاتف: <strong>${inv.customerPhone || '-'}</strong></div>
+                        <div>الضمانة: <strong>${inv.warranty}</strong> | الدفع: <strong>${paymentLabels[inv.paymentMethod]}</strong> | التاريخ: ${inv.date}</div>
+                        <div className="text-emerald-700 font-bold">السعر: ${inv.price}</div>
+                      </div>
+                      <div className="no-print flex flex-wrap items-center gap-2">
+                        <button onClick=${() => setEditingInvoice(inv)} className="bg-amber-500 text-white px-3 py-1.5 rounded text-xs font-bold">
+                          تعديل الفاتورة
+                        </button>
+                        <button
+                          onClick=${() => { setPreviewInvoice(inv); setTimeout(() => window.print(), 100); }}
+                          className="bg-slate-800 text-white px-3 py-1.5 rounded text-xs font-bold"
+                        >
+                          طباعة
+                        </button>
+                        <button
+                          onClick=${() => shareAsImage(`inv-${inv.id}`, `فاتورة_${inv.invoiceNo}`, `فاتورة رقم #${inv.invoiceNo} - محل سالم سعد للمحركات الأوروبية`)}
+                          className="bg-green-600 text-white px-3 py-1.5 rounded text-xs font-bold"
+                        >
+                          مشاركة واتساب
+                        </button>
+                      </div>
+                    </div>
+                  `)}
+                </div>
+              </div>
+            `}
+
+            ${tab === 'card' && html`
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <h2 className="text-xl font-bold">الدفع بالبطاقة المصرفية</h2>
+                  <button onClick=${() => shareAsImage('card-list', 'الدفع_بالبطاقة_المصرفية')} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold">
+                    مشاركة واتساب كصورة
+                  </button>
+                </div>
+                <div id="card-list" className="bg-white p-4 rounded-xl shadow">
+                  <div className="mb-3 font-bold text-blue-700">إجمالي البطاقة المصرفية: ${cardSalesAll.reduce((a, b) => a + Number(b.price || 0), 0)}</div>
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-gray-100">
+                      <tr><th className="p-2">التاريخ</th><th className="p-2">المنتج</th><th className="p-2">الزبون</th><th className="p-2">ملاحظة</th><th className="p-2">المبلغ</th></tr>
+                    </thead>
+                    <tbody>
+                      ${cardSalesAll.map(c => html`
+                        <tr key=${c.id} className="border-b">
+                          <td className="p-2">${c.date}</td>
+                          <td className="p-2">${c.productName}</td>
+                          <td className="p-2">${c.customerName}</td>
+                          <td className="p-2">${c.referenceNote || '-'}</td>
+                          <td className="p-2 font-bold">${c.price}</td>
+                        </tr>
+                      `)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'transfer' && html`
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <h2 className="text-xl font-bold">الدفع بالتحويل المصرفي</h2>
+                  <button onClick=${() => shareAsImage('transfer-list', 'الدفع_بالتحويل_المصرفي')} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold">
+                    مشاركة واتساب كصورة
+                  </button>
+                </div>
+                <div id="transfer-list" className="bg-white p-4 rounded-xl shadow">
+                  <div className="mb-3 font-bold text-indigo-700">إجمالي التحويل المصرفي: ${transferSalesAll.reduce((a, b) => a + Number(b.price || 0), 0)}</div>
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-gray-100">
+                      <tr><th className="p-2">التاريخ</th><th className="p-2">المنتج</th><th className="p-2">الزبون</th><th className="p-2">مرجع التحويل</th><th className="p-2">المبلغ</th></tr>
+                    </thead>
+                    <tbody>
+                      ${transferSalesAll.map(t => html`
+                        <tr key=${t.id} className="border-b">
+                          <td className="p-2">${t.date}</td>
+                          <td className="p-2">${t.productName}</td>
+                          <td className="p-2">${t.customerName}</td>
+                          <td className="p-2">${t.referenceNote || '-'}</td>
+                          <td className="p-2 font-bold">${t.price}</td>
+                        </tr>
+                      `)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'inventory' && html`
+              <div className="space-y-6">
+                <h2 className="text-xl font-bold">المنتجات والمخزون الكامل</h2>
+                <form onSubmit=${handleAddProduct} className="bg-white p-4 rounded-xl shadow grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="اسم المحرك أو القطعة"
+                    className="border rounded-lg p-2 text-sm"
+                    value=${newProd.name}
+                    onChange=${e => setNewProd({ ...newProd, name: e.target.value })}
+                  />
+                  <input
+                    type="number"
+                    required
+                    placeholder="عدد القطع"
+                    className="border rounded-lg p-2 text-sm"
+                    value=${newProd.quantity}
+                    onChange=${e => setNewProd({ ...newProd, quantity: e.target.value })}
+                  />
+                  <input
+                    type="number"
+                    required
+                    placeholder="سعر البيع"
+                    className="border rounded-lg p-2 text-sm"
+                    value=${newProd.price}
+                    onChange=${e => setNewProd({ ...newProd, price: e.target.value })}
+                  />
+                  <button type="submit" className="bg-slate-900 text-white rounded-lg p-2 text-sm font-bold">إضافة للمخزون</button>
+                </form>
+
+                <div className="bg-white p-4 rounded-xl shadow overflow-x-auto">
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-gray-100">
+                      <tr><th className="p-2">المنتج</th><th className="p-2">الكمية المتوفرة</th><th className="p-2">السعر</th><th className="p-2">تعديل سريع للكمية</th></tr>
+                    </thead>
+                    <tbody>
+                      ${products.map(p => html`
+                        <tr key=${p.id} className="border-b">
+                          <td className="p-2 font-bold">${p.name}</td>
+                          <td className="p-2">${p.quantity} قطعة</td>
+                          <td className="p-2">${p.price}</td>
+                          <td className="p-2 flex gap-2">
+                            <button
+                              onClick=${() => update(ref(db, `products/${p.id}`), { quantity: Number(p.quantity || 0) + 1 })}
+                              className="bg-emerald-100 text-emerald-800 px-2.5 py-1 rounded font-bold"
+                            >
+                              +1
+                            </button>
+                            <button
+                              onClick=${() => update(ref(db, `products/${p.id}`), { quantity: Math.max(0, Number(p.quantity || 0) - 1) })}
+                              className="bg-red-100 text-red-800 px-2.5 py-1 rounded font-bold"
+                            >
+                              -1
+                            </button>
+                          </td>
+                        </tr>
+                      `)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'debts' && html`
+              <div className="space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <h2 className="text-xl font-bold">العملاء والديون</h2>
+                  <div className="flex gap-2">
+                    <button onClick=${() => window.print()} className="bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-bold">طباعة</button>
+                    <button onClick=${() => shareAsImage('debts-sheet', 'قائمة_العملاء_والديون')} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm font-bold">
+                      مشاركة واتساب كصورة
+                    </button>
+                  </div>
+                </div>
+
+                <div id="debts-sheet" className="bg-white p-4 rounded-xl shadow overflow-x-auto">
+                  <div className="mb-3 font-bold text-amber-700">إجمالي الديون القائمة: ${debtSalesAll.reduce((a, b) => a + Number(b.price || 0), 0)}</div>
+                  <table className="w-full text-sm text-right">
+                    <thead className="bg-gray-100">
+                      <tr><th className="p-2">اسم العميل</th><th className="p-2">الهاتف</th><th className="p-2">المنتج</th><th className="p-2">المبلغ المتبقي</th><th className="p-2 no-print">تسوية</th></tr>
+                    </thead>
+                    <tbody>
+                      ${debtSalesAll.map(d => html`
+                        <tr key=${d.id} className="border-b">
+                          <td className="p-2 font-bold">${d.customerName}</td>
+                          <td className="p-2">${d.customerPhone || '-'}</td>
+                          <td className="p-2">${d.productName}</td>
+                          <td className="p-2 text-red-600 font-bold">${d.price}</td>
+                          <td className="p-2 no-print">
+                            <button
+                              onClick=${() => update(ref(db, `sales/${d.id}`), { paymentMethod: 'cash' })}
+                              className="bg-emerald-600 text-white px-2.5 py-1 rounded text-xs font-bold"
+                            >
+                              تم السداد (كاش)
+                            </button>
+                          </td>
+                        </tr>
+                      `)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'expenses' && html`
+              <div className="space-y-4">
+                <div>
+                  <h2 className="text-xl font-bold">المصروفات اليومية (${today})</h2>
+                  <p className="text-xs text-gray-500">يتم تحديثها وتصفيرها تلقائياً بعد الساعة 12:00 ليلاً</p>
+                </div>
+
+                <form onSubmit=${handleAddExpense} className="bg-white p-4 rounded-xl shadow grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="بيان المصروف (مثال: كهرباء، نقل، ضيافة)"
+                    className="border rounded-lg p-2 text-sm"
+                    value=${newExp.title}
+                    onChange=${e => setNewExp({ ...newExp, title: e.target.value })}
+                  />
+                  <input
+                    type="number"
+                    required
+                    placeholder="المبلغ"
+                    className="border rounded-lg p-2 text-sm"
+                    value=${newExp.amount}
+                    onChange=${e => setNewExp({ ...newExp, amount: e.target.value })}
+                  />
+                  <button type="submit" className="bg-red-600 text-white rounded-lg p-2 text-sm font-bold">إضافة مصروف</button>
+                </form>
+
+                <div className="bg-white p-4 rounded-xl shadow">
+                  <div className="mb-3 font-bold text-red-700">إجمالي مصروفات اليوم: ${expensesTodayTotal}</div>
+                  <ul className="divide-y text-sm">
+                    ${todayExpenses.map(e => html`
+                      <li key=${e.id} className="py-2 flex justify-between">
+                        <span>${e.title} <span className="text-xs text-gray-400">(${e.time})</span></span>
+                        <span className="font-bold text-red-600">${e.amount}</span>
+                      </li>
+                    `)}
+                  </ul>
+                </div>
+              </div>
+            `}
+
+            ${tab === 'users' && html`
+              <div className="space-y-4 max-w-xl">
+                <h2 className="text-xl font-bold">المستخدمون وإدارة الدخول</h2>
+                <form onSubmit=${handleAddUser} className="bg-white p-4 rounded-xl shadow space-y-3">
+                  <input
+                    type="text"
+                    required
+                    placeholder="اسم المستخدم"
+                    className="w-full border rounded-lg p-2 text-sm"
+                    value=${newUser.name}
+                    onChange=${e => setNewUser({ ...newUser, name: e.target.value })}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      className="border rounded-lg p-2 text-sm"
+                      value=${newUser.role}
+                      onChange=${e => setNewUser({ ...newUser, role: e.target.value })}
+                    >
+                      <option value="staff">موظف</option>
+                      <option value="admin">مدير</option>
+                    </select>
+                    <input
+                      type="password"
+                      required
+                      placeholder="رمز دخول (PIN)"
+                      className="border rounded-lg p-2 text-sm"
+                      value=${newUser.pin}
+                      onChange=${e => setNewUser({ ...newUser, pin: e.target.value })}
+                    />
+                  </div>
+                  <button type="submit" className="bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-bold">إضافة مستخدم</button>
+                </form>
+
+                <div className="bg-white p-4 rounded-xl shadow space-y-2">
+                  <div className="text-xs text-gray-500">تبديل المستخدم النشط حالياً:</div>
+                  ${users.map(u => html`
+                    <div key=${u.id} className="flex justify-between items-center border-b py-2 text-sm">
+                      <span>${u.name} (${u.role === 'admin' ? 'مدير' : 'موظف'})</span>
+                      <button
+                        onClick=${() => setActiveUser(u)}
+                        className="bg-amber-100 text-amber-900 px-3 py-1 rounded text-xs font-bold"
+                      >
+                        تفعيل هذا الحساب
+                      </button>
+                    </div>
+                  `)}
+                </div>
+              </div>
+            `}
+
+            ${tab === 'settings' && html`
+              <div className="bg-white p-6 rounded-xl shadow max-w-lg space-y-6">
+                <h2 className="text-xl font-bold border-b pb-2">النسخ الاحتياطي وإعادة الضبط</h2>
+
+                <div>
+                  <h3 className="font-bold mb-1">حفظ نسخة من التطبيق على الهاتف أو اللابتوب</h3>
+                  <p className="text-xs text-gray-500 mb-3">يحفظ ملف نسخة احتياطية كاملة بجميع البيانات دون فقدان أي شيء.</p>
+                  <button onClick=${handleBackupDownload} className="bg-blue-600 text-white px-4 py-2.5 rounded-lg text-sm font-bold">
+                    تحميل نسخة احتياطية الآن
+                  </button>
+                </div>
+
+                <div className="border-t pt-4">
+                  <h3 className="font-bold text-red-600 mb-1">إعادة ضبط التطبيق بالكامل</h3>
+                  <p className="text-xs text-gray-500 mb-3">يمسح جميع المبيعات والمنتجات والديون والمصروفات لإعادة البدء.</p>
+                  <button onClick=${handleResetApp} className="bg-red-600 text-white px-4 py-2.5 rounded-lg text-sm font-bold">
+                    إعادة ضبط التطبيق كامل
+                  </button>
+                </div>
+              </div>
+            `}
+          </main>
+        </div>
+      `;
+    }
+
+    createRoot(document.getElementById('root')).render(html`<${App} />`);
+  </script>
+</body>
+</html>
